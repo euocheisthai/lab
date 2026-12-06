@@ -2,12 +2,13 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: loxosceles-api
+  namespace: default
   labels:
     app: loxosceles-api
 spec:
   replicas: 1
   strategy:
-    type: RollingUpdate
+    type: Recreate
   selector:
     matchLabels:
       app: loxosceles-api
@@ -16,33 +17,74 @@ spec:
       labels:
         app: loxosceles-api
     spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
       imagePullSecrets:
         - name: euocheisthai
       containers:
-      - name: loxosceles-api
-        image: euocheisthai/loxosceles-api:0.5
-        env:
-        - name: LOXOSCELES_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: loxosceles-token-secret
-              key: token
-        - name: MONGODB_HOST
-          value: mongo-service:27017
-        - name: MONGODB_USER
-          valueFrom:
-            secretKeyRef:
-              name: mongo-secrets
-              key: MONGODB_USER
-        - name: MONGODB_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: mongo-secrets
-              key: MONGODB_PASSWORD
-        - name: MONGODB_DB
-          valueFrom:
-            secretKeyRef:
-              name: mongo-secrets
-              key: MONGODB_DB
-        ports:
-          - containerPort: 8080
+        - name: loxosceles-api
+          image: euocheisthai/loxosceles-api:0.6
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: LOXOSCELES_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: loxosceles-token-secret
+                  key: token
+            - name: LOXOSCELES_OWNER_IDS
+              value: "REPLACE_WITH_YOUR_TELEGRAM_USER_ID"
+            - name: LOXOSCELES_DATABASE
+              value: /data/loxosceles.sqlite3
+            - name: S3_ENDPOINT
+              value: http://garage-s3-service.default.svc.cluster.local:3900
+            - name: S3_REGION
+              value: us-east-1
+            - name: S3_BUCKET
+              value: loxosceles
+            - name: S3_PREFIX
+              value: telegram
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: loxosceles-s3-secret
+                  key: access-key-id
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: loxosceles-s3-secret
+                  key: secret-access-key
+            - name: RUST_LOG
+              value: info
+          volumeMounts:
+            - name: state
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: loxosceles-state
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
